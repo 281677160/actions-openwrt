@@ -4,3 +4,4 @@ CONFIG_TARGET_x86_64_DEVICE_generic=y
 CONFIG_PACKAGE_luci-app-passwall=y
 CONFIG_PACKAGE_luci-app-nikki=y
 CONFIG_PACKAGE_luci-app-ttyd=y
+CONFIG_PACKAGE_luci-theme-argon=y
