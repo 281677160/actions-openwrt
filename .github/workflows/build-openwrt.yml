@@ -308,8 +308,8 @@ jobs:
 
       - name: 自动打包armsr_rootfs_tar_gz固件
         if: steps.compile.outcome == 'success' && env.UPDATE_AMLOGIC == 'true' && env.DEVICE_NAME == 'armsr_rootfs_tar_gz'
-       uses: ophub/amlogic-s9xxx-openwrt@main
-       with:
+        uses: ophub/amlogic-s9xxx-openwrt@main
+        with:
           openwrt_path: openwrt/bin/targets/*/*/*rootfs.tar.gz
           openwrt_board: ${{ env.openwrt_board }}
           openwrt_kernel: ${{ env.openwrt_kernel }}
