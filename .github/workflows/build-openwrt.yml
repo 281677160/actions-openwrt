@@ -173,7 +173,9 @@ jobs:
       run: cd openwrt && $DIY_P1_SH
 
     - name: 更新 feeds
-      run: cd openwrt && ./scripts/feeds update -a > /dev/null 2>&1
+      run: |
+        cd openwrt
+        ./scripts/feeds update -a
 
     - name: 应用配置文件
       run: |
