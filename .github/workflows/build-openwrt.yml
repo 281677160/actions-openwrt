@@ -92,21 +92,21 @@ jobs:
     - name: 检测文件
       run: |
         cd $GITHUB_WORKSPACE
+        # 先加载 settings.ini 兜底，再用手动输入的参数覆盖空值以外的项
+        source $GITHUB_WORKSPACE/${{ matrix.target }}/settings.ini
+        FOLDER_NAME="${{ matrix.target }}"
         if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-          REPO_URL="${{ inputs.REPO_URL }}"
-          REPO_BRANCH="${{ inputs.REPO_BRANCH }}"
-          CONFIG_FILE="${{ inputs.CONFIG_FILE }}"
-          FOLDER_NAME="${{ inputs.FOLDER_NAME }}"
-          RETAIN_MINUTE="${{ inputs.RETAIN_MINUTE }}"
-          KEEP_LATEST="${{ inputs.KEEP_LATEST }}"
-          CACHEWRTBUILD_SWITCH="${{ inputs.CACHEWRTBUILD_SWITCH }}"
-          UPLOAD_RELEASE="${{ inputs.UPLOAD_RELEASE }}"
-          FIRMWARE_BIN="${{ inputs.FIRMWARE_BIN }}"
-          UPDATE_AMLOGIC="${{ inputs.UPDATE_AMLOGIC }}"
-        else
-          source $GITHUB_WORKSPACE/${{ matrix.target }}/settings.ini
-          FOLDER_NAME="${{ matrix.target }}"
+          [ -n "${{ inputs.REPO_URL }}" ] && REPO_URL="${{ inputs.REPO_URL }}" || true
+          [ -n "${{ inputs.REPO_BRANCH }}" ] && REPO_BRANCH="${{ inputs.REPO_BRANCH }}" || true
+          [ -n "${{ inputs.CONFIG_FILE }}" ] && CONFIG_FILE="${{ inputs.CONFIG_FILE }}" || true
+          [ -n "${{ inputs.KEEP_WORKFLOWS }}" ] && KEEP_WORKFLOWS="${{ inputs.KEEP_WORKFLOWS }}" || true
+          [ -n "${{ inputs.KEEP_RELEASES }}" ] && KEEP_RELEASES="${{ inputs.KEEP_RELEASES }}" || true
+          [ -n "${{ inputs.CACHEWRTBUILD_SWITCH }}" ] && CACHEWRTBUILD_SWITCH="${{ inputs.CACHEWRTBUILD_SWITCH }}" || true
+          [ -n "${{ inputs.UPLOAD_RELEASE }}" ] && UPLOAD_RELEASE="${{ inputs.UPLOAD_RELEASE }}" || true
+          [ -n "${{ inputs.FIRMWARE_BIN }}" ] && FIRMWARE_BIN="${{ inputs.FIRMWARE_BIN }}" || true
+          [ -n "${{ inputs.UPDATE_AMLOGIC }}" ] && UPDATE_AMLOGIC="${{ inputs.UPDATE_AMLOGIC }}" || true
         fi
+        echo "使用源码: ${REPO_URL}  分支: ${REPO_BRANCH}  配置: ${CONFIG_FILE}"
         DIY_P1_SH="$GITHUB_WORKSPACE/${FOLDER_NAME}/diy1-part.sh"
         DIY_P2_SH="$GITHUB_WORKSPACE/${FOLDER_NAME}/diy2-part.sh"
         echo "BUILD_DIY=$GITHUB_WORKSPACE/${FOLDER_NAME}/diy" >> ${GITHUB_ENV}
@@ -118,8 +118,10 @@ jobs:
         echo "REPO_URL=https://github.com/${REPO_URL}" >> ${GITHUB_ENV}
         echo "REPO_BRANCH=${REPO_BRANCH}" >> ${GITHUB_ENV}
         echo "CONFIG_FILE=$GITHUB_WORKSPACE/${FOLDER_NAME}/seed/${CONFIG_FILE}" >> ${GITHUB_ENV}
-        echo "RETAIN_MINUTE=${RETAIN_MINUTE}" >> ${GITHUB_ENV}
-        echo "KEEP_LATEST=${KEEP_LATEST}" >> ${GITHUB_ENV}
+        echo "RETAIN_MINUTE=${RETAIN_MINUTE:-}" >> ${GITHUB_ENV}
+        echo "KEEP_LATEST=${KEEP_LATEST:-}" >> ${GITHUB_ENV}
+        echo "KEEP_WORKFLOWS=${KEEP_WORKFLOWS:-30}" >> ${GITHUB_ENV}
+        echo "KEEP_RELEASES=${KEEP_RELEASES:-30}" >> ${GITHUB_ENV}
         echo "UPLOAD_RELEASE=${UPLOAD_RELEASE}" >> ${GITHUB_ENV}
         echo "FIRMWARE_BIN=${FIRMWARE_BIN}" >> ${GITHUB_ENV}
         echo "UPDATE_AMLOGIC=${UPDATE_AMLOGIC}" >> ${GITHUB_ENV}
@@ -175,7 +177,26 @@ jobs:
     - name: 更新 feeds
       run: |
         cd openwrt
-        ./scripts/feeds update -a
+        # 兜底去重：任何同名 src-git/src-link 只保留第一条，避免 exit 25
+        awk '
+          /^[[:space:]]*#/ { print; next }
+          /^[[:space:]]*$/ { print; next }
+          $1 ~ /^src-(git|link)$/ {
+            if ($2 in seen) next
+            seen[$2] = 1
+          }
+          { print }
+        ' feeds.conf.default > feeds.conf.default.tmp
+        mv feeds.conf.default.tmp feeds.conf.default
+        cat feeds.conf.default
+        # 网络抖动重试，三次都失败才算失败
+        ok=0
+        for i in 1 2 3; do
+          if ./scripts/feeds update -a; then ok=1; break; fi
+          echo "feeds update 第 ${i} 次失败, 清理后重试..."
+          rm -rf feeds/*.tmp
+        done
+        [ "$ok" = "1" ] || { echo "feeds update 连续 3 次失败, 检查网络或 feed 分支"; exit 1; }
 
     - name: 应用配置文件
       run: |
