@@ -6,339 +6,369 @@
 #
 
 name: 编译OpenWrt固件
+
 on:
   repository_dispatch:
   workflow_dispatch:
     inputs:
       REPO_URL:
-        description: '填入编译的源码仓库(账号/仓库),比如：coolsnowwolf/lede'
-        required: true
-        default: ''
+        description: '源码仓库(账号/仓库)，例如 coolsnowwolf/lede'
+        required: false
+        default: 'coolsnowwolf/lede'
+        type: string
       REPO_BRANCH:
-        description: '填入源码的分支,比如：master 或 main 之类'
-        required: true
-        default: ''
+        description: '源码分支，例如 master 或 main'
+        required: false
+        default: 'master'
+        type: string
       CONFIG_FILE:
-        description: 'seed文件夹内的配置文件名称(可自建),比如：x86_64'
-        required: true
-        default: ''
+        description: 'seed 文件夹内的配置文件名称，例如 armsr_rootfs_tar_gz'
+        required: false
+        default: 'armsr_rootfs_tar_gz'
+        type: string
       FOLDER_NAME:
-        description: '填入当前使用文件夹名称(可按格式自建),比如：Lede'
-        required: true
-        default: ''
+        description: '编译使用的文件夹名称，例如 Lede'
+        required: false
+        default: 'Lede'
+        type: string
       KEEP_WORKFLOWS:
-        description: '清理workflows,保留[X]个runs不被清理'
-        required: true
-        default: '50'
-      KEEP_RELEASES:
-        description: '清理Releases,保留[X]个Releases不被清理'
-        required: true
+        description: '清理 Actions 运行记录，保留最近 X 条（0=全部删除）'
+        required: false
         default: '30'
+        type: string
+      KEEP_RELEASES:
+        description: '清理 Releases，保留最近 X 个（0=全部删除）'
+        required: false
+        default: '30'
+        type: string
       CACHEWRTBUILD_SWITCH:
-        description: '保留缓存,加速编译'
-        required: true
-        default: 'true'
+        description: '保留缓存，加速编译'
+        required: false
+        default: true
         type: boolean
       UPLOAD_RELEASE:
         description: '发布固件到 Releases'
-        required: true
-        default: 'false'
+        required: false
+        default: false
         type: boolean
       FIRMWARE_BIN:
-        description: '上传整个bin文件夹至Artifacts'
-        required: true
-        default: 'false'
+        description: '上传整个 bin 文件夹至 Artifacts'
+        required: false
+        default: false
         type: boolean
       UPDATE_AMLOGIC:
-        description: '自动打包armsr_rootfs_tar_gz固件'
+        description: '自动打包 armsr_rootfs_tar_gz 为 img.gz'
         required: false
-        default: 'true'
+        default: true
         type: boolean
 
+  # 定时编译：需要时取消下面两行注释（cron 为 UTC 时间）
+  # schedule:
+  #   - cron: '25 3 * * *'
 
-# 定时触发开启开始编译(把下面两个#去掉开启,同时在下面把编译文件夹设置好)
-#  schedule:
-#   - cron: 25 11 * * *
+# 同一仓库同一分支同时只允许一个任务，避免 Releases tag 冲突
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
+# 最小权限原则：默认只读，发布固件需要 contents: write
+permissions:
+  contents: write
 
 env:
-  # 选择打包机型
+  # 打包机型与内核（ophub 打包环节使用）
   openwrt_board: s905d
-  # 内核版本
   openwrt_kernel: 6.1.116_6.12.13
-  # 自动采用同系列最新版本内核(false/true)
   auto_kernel: true
-  # 内核作者,默认stable,可选flippy
   kernel_usage: stable
-
+  kernel_repo: ophub/kernel
+  builder_name: ophub
 
 jobs:
   build:
-    name: 编译${{ inputs.REPO_URL }}固件
+    name: 编译 ${{ inputs.REPO_URL || 'coolsnowwolf/lede' }} 固件
     runs-on: ubuntu-22.04
+    timeout-minutes: 360
 
     env:
-      FOLDER_NAME: ${{ matrix.target }}
+      FOLDER_NAME: ${{ inputs.FOLDER_NAME || matrix.target }}
+      REPO_TOKEN: ${{ secrets.REPO_TOKEN }}
+      GIT_REPOSITORY: ${{ github.repository }}
+
     strategy:
       fail-fast: false
       matrix:
         target: [Lede]
-        # 定时编译读取这里设置的文件夹名称,手动编译则以手动启动时设置为准
-    
+
     steps:
-    - name: Checkout
-      uses: actions/checkout@v7
-      
-    - name: 检测文件
-      run: |
-        cd $GITHUB_WORKSPACE
-        # 先加载 settings.ini 兜底，再用手动输入的参数覆盖空值以外的项
-        source $GITHUB_WORKSPACE/${{ matrix.target }}/settings.ini
-        FOLDER_NAME="${{ matrix.target }}"
-        if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-          [ -n "${{ inputs.REPO_URL }}" ] && REPO_URL="${{ inputs.REPO_URL }}" || true
-          [ -n "${{ inputs.REPO_BRANCH }}" ] && REPO_BRANCH="${{ inputs.REPO_BRANCH }}" || true
-          [ -n "${{ inputs.CONFIG_FILE }}" ] && CONFIG_FILE="${{ inputs.CONFIG_FILE }}" || true
-          [ -n "${{ inputs.KEEP_WORKFLOWS }}" ] && KEEP_WORKFLOWS="${{ inputs.KEEP_WORKFLOWS }}" || true
-          [ -n "${{ inputs.KEEP_RELEASES }}" ] && KEEP_RELEASES="${{ inputs.KEEP_RELEASES }}" || true
-          [ -n "${{ inputs.CACHEWRTBUILD_SWITCH }}" ] && CACHEWRTBUILD_SWITCH="${{ inputs.CACHEWRTBUILD_SWITCH }}" || true
-          [ -n "${{ inputs.UPLOAD_RELEASE }}" ] && UPLOAD_RELEASE="${{ inputs.UPLOAD_RELEASE }}" || true
-          [ -n "${{ inputs.FIRMWARE_BIN }}" ] && FIRMWARE_BIN="${{ inputs.FIRMWARE_BIN }}" || true
-          [ -n "${{ inputs.UPDATE_AMLOGIC }}" ] && UPDATE_AMLOGIC="${{ inputs.UPDATE_AMLOGIC }}" || true
-        fi
-        echo "使用源码: ${REPO_URL}  分支: ${REPO_BRANCH}  配置: ${CONFIG_FILE}"
-        DIY_P1_SH="$GITHUB_WORKSPACE/${FOLDER_NAME}/diy1-part.sh"
-        DIY_P2_SH="$GITHUB_WORKSPACE/${FOLDER_NAME}/diy2-part.sh"
-        echo "BUILD_DIY=$GITHUB_WORKSPACE/${FOLDER_NAME}/diy" >> ${GITHUB_ENV}
-        echo "BUILD_FILES=$GITHUB_WORKSPACE/${FOLDER_NAME}/files" >> ${GITHUB_ENV}
-        echo "BUILD_PATCHES=$GITHUB_WORKSPACE/${FOLDER_NAME}/patches" >> ${GITHUB_ENV}
-        echo "FEEDS_CONF=$GITHUB_WORKSPACE/${FOLDER_NAME}/sconf/feeds.conf.default" >> ${GITHUB_ENV}
-        echo "REPO_TOKEN=${{ secrets.REPO_TOKEN }}" >> ${GITHUB_ENV}
-        echo "GIT_REPOSITORY=${{github.repository}}" >> ${GITHUB_ENV}
-        echo "REPO_URL=https://github.com/${REPO_URL}" >> ${GITHUB_ENV}
-        echo "REPO_BRANCH=${REPO_BRANCH}" >> ${GITHUB_ENV}
-        echo "CONFIG_FILE=$GITHUB_WORKSPACE/${FOLDER_NAME}/seed/${CONFIG_FILE}" >> ${GITHUB_ENV}
-        echo "RETAIN_MINUTE=${RETAIN_MINUTE:-}" >> ${GITHUB_ENV}
-        echo "KEEP_LATEST=${KEEP_LATEST:-}" >> ${GITHUB_ENV}
-        echo "KEEP_WORKFLOWS=${KEEP_WORKFLOWS:-30}" >> ${GITHUB_ENV}
-        echo "KEEP_RELEASES=${KEEP_RELEASES:-30}" >> ${GITHUB_ENV}
-        echo "UPLOAD_RELEASE=${UPLOAD_RELEASE}" >> ${GITHUB_ENV}
-        echo "FIRMWARE_BIN=${FIRMWARE_BIN}" >> ${GITHUB_ENV}
-        echo "UPDATE_AMLOGIC=${UPDATE_AMLOGIC}" >> ${GITHUB_ENV}
-        echo "CACHEWRTBUILD_SWITCH=${CACHEWRTBUILD_SWITCH}" >> ${GITHUB_ENV}
-        echo "kernel_repo=ophub/kernel" >> ${GITHUB_ENV}
-        echo "builder_name=ophub" >> ${GITHUB_ENV}
-        echo "DIY_P1_SH=$DIY_P1_SH" >> ${GITHUB_ENV}
-        echo "DIY_P2_SH=$DIY_P2_SH" >> ${GITHUB_ENV}
-        if [ ! -f "${FOLDER_NAME}/seed/${CONFIG_FILE}" ]; then
-          echo "${FOLDER_NAME}/seed/${CONFIG_FILE}文件不存在" && exit 1
-        fi
-        if [ ! -f "$DIY_P1_SH" ]; then
-          echo "$DIY_P1_SH文件不存在" && exit 1
-        fi
-        if [ ! -f "$DIY_P2_SH" ]; then
-          echo "$DIY_P2_SH文件不存在" && exit 1
-        fi
+      - name: Checkout
+        uses: actions/checkout@v7
 
-    - name: 释放Ubuntu磁盘空间
-      uses: danshui-git/free-disk-space@main
-      with:
-        remove_android: true
-        remove_dotnet: true
-        remove_haskell: true
-        remove_tool_cache: true
-        remove_swap: true
-        remove_docker_image: true
-        remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*"
-        remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/share/glade* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell"
+      - name: 检测文件
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          # settings.ini 提供默认值；手动 dispatch 传来的非空值再覆盖它
+          source "$GITHUB_WORKSPACE/${FOLDER_NAME}/settings.ini"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            [ -n "${{ inputs.REPO_URL }}" ] && REPO_URL="${{ inputs.REPO_URL }}" || true
+            [ -n "${{ inputs.REPO_BRANCH }}" ] && REPO_BRANCH="${{ inputs.REPO_BRANCH }}" || true
+            [ -n "${{ inputs.CONFIG_FILE }}" ] && CONFIG_FILE="${{ inputs.CONFIG_FILE }}" || true
+            [ -n "${{ inputs.KEEP_WORKFLOWS }}" ] && KEEP_WORKFLOWS="${{ inputs.KEEP_WORKFLOWS }}" || true
+            [ -n "${{ inputs.KEEP_RELEASES }}" ] && KEEP_RELEASES="${{ inputs.KEEP_RELEASES }}" || true
+            [ -n "${{ inputs.CACHEWRTBUILD_SWITCH }}" ] && CACHEWRTBUILD_SWITCH="${{ inputs.CACHEWRTBUILD_SWITCH }}" || true
+            [ -n "${{ inputs.UPLOAD_RELEASE }}" ] && UPLOAD_RELEASE="${{ inputs.UPLOAD_RELEASE }}" || true
+            [ -n "${{ inputs.FIRMWARE_BIN }}" ] && FIRMWARE_BIN="${{ inputs.FIRMWARE_BIN }}" || true
+            [ -n "${{ inputs.UPDATE_AMLOGIC }}" ] && UPDATE_AMLOGIC="${{ inputs.UPDATE_AMLOGIC }}" || true
+          fi
+          echo "源码: ${REPO_URL}  分支: ${REPO_BRANCH}  配置: ${CONFIG_FILE}  文件夹: ${FOLDER_NAME}"
 
-    - name: 部署编译环境
-      env:
-        DEBIAN_FRONTEND: noninteractive
-      run: |
-        sudo bash -c 'bash <(curl -fsSL https://github.com/281677160/common/raw/main/custom/ubuntu.sh)'
-        sudo timedatectl set-timezone "Asia/Shanghai"
-        sudo mkdir -p /workdir
-        sudo chown $USER:$GROUPS /workdir
+          echo "BUILD_DIY=$GITHUB_WORKSPACE/${FOLDER_NAME}/diy" >> "${GITHUB_ENV}"
+          echo "BUILD_FILES=$GITHUB_WORKSPACE/${FOLDER_NAME}/files" >> "${GITHUB_ENV}"
+          echo "BUILD_PATCHES=$GITHUB_WORKSPACE/${FOLDER_NAME}/patches" >> "${GITHUB_ENV}"
+          echo "FEEDS_CONF=$GITHUB_WORKSPACE/${FOLDER_NAME}/sconf/feeds.conf.default" >> "${GITHUB_ENV}"
+          echo "REPO_URL=https://github.com/${REPO_URL}" >> "${GITHUB_ENV}"
+          echo "REPO_BRANCH=${REPO_BRANCH}" >> "${GITHUB_ENV}"
+          echo "CONFIG_FILE=$GITHUB_WORKSPACE/${FOLDER_NAME}/seed/${CONFIG_FILE}" >> "${GITHUB_ENV}"
+          echo "DIY_P1_SH=$GITHUB_WORKSPACE/${FOLDER_NAME}/diy1-part.sh" >> "${GITHUB_ENV}"
+          echo "DIY_P2_SH=$GITHUB_WORKSPACE/${FOLDER_NAME}/diy2-part.sh" >> "${GITHUB_ENV}"
+          echo "RETAIN_MINUTE=${RETAIN_MINUTE:-}" >> "${GITHUB_ENV}"
+          echo "KEEP_WORKFLOWS=${KEEP_WORKFLOWS:-30}" >> "${GITHUB_ENV}"
+          echo "KEEP_RELEASES=${KEEP_RELEASES:-30}" >> "${GITHUB_ENV}"
+          echo "CACHEWRTBUILD_SWITCH=${CACHEWRTBUILD_SWITCH:-true}" >> "${GITHUB_ENV}"
+          echo "UPLOAD_RELEASE=${UPLOAD_RELEASE:-false}" >> "${GITHUB_ENV}"
+          echo "FIRMWARE_BIN=${FIRMWARE_BIN:-false}" >> "${GITHUB_ENV}"
+          echo "UPDATE_AMLOGIC=${UPDATE_AMLOGIC:-true}" >> "${GITHUB_ENV}"
 
-    - name: 拉取源码
-      working-directory: /workdir
-      run: |
-        df -hT $PWD
-        git clone -q -b "${REPO_BRANCH}" --single-branch "${REPO_URL}" openwrt
-        ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
-        [ -f "$FEEDS_CONF" ] && mv $FEEDS_CONF $GITHUB_WORKSPACE/openwrt/feeds.conf.default
-        echo "HOME_PATH=$GITHUB_WORKSPACE/openwrt" >> ${GITHUB_ENV}
-        sudo chmod -R +x $GITHUB_WORKSPACE/*
-        
-    - name: 读取自定义1文件
-      run: cd openwrt && $DIY_P1_SH
+          if [ ! -f "${FOLDER_NAME}/seed/${CONFIG_FILE}" ]; then
+            echo "::error::${FOLDER_NAME}/seed/${CONFIG_FILE} 文件不存在"
+            exit 1
+          fi
+          if [ ! -f "${FOLDER_NAME}/diy1-part.sh" ]; then
+            echo "::error::${FOLDER_NAME}/diy1-part.sh 文件不存在"
+            exit 1
+          fi
+          if [ ! -f "${FOLDER_NAME}/diy2-part.sh" ]; then
+            echo "::error::${FOLDER_NAME}/diy2-part.sh 文件不存在"
+            exit 1
+          fi
 
-    - name: 更新 feeds
-      run: |
-        cd openwrt
-        # 兜底去重：任何同名 src-git/src-link 只保留第一条，避免 exit 25
-        awk '
-          /^[[:space:]]*#/ { print; next }
-          /^[[:space:]]*$/ { print; next }
-          $1 ~ /^src-(git|link)$/ {
-            if ($2 in seen) next
-            seen[$2] = 1
-          }
-          { print }
-        ' feeds.conf.default > feeds.conf.default.tmp
-        mv feeds.conf.default.tmp feeds.conf.default
-        cat feeds.conf.default
-        # 网络抖动重试，三次都失败才算失败
-        ok=0
-        for i in 1 2 3; do
-          if ./scripts/feeds update -a; then ok=1; break; fi
-          echo "feeds update 第 ${i} 次失败, 清理后重试..."
-          rm -rf feeds/*.tmp
-        done
-        [ "$ok" = "1" ] || { echo "feeds update 连续 3 次失败, 检查网络或 feed 分支"; exit 1; }
+      - name: 释放 Ubuntu 磁盘空间
+        uses: danshui-git/free-disk-space@main
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          remove_tool_cache: true
+          remove_swap: true
+          remove_docker_image: true
+          remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*"
+          remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/share/glade* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell"
 
-    - name: 应用配置文件
-      run: |
-        cd openwrt
-        [ -d "$BUILD_PATCHES" ] && find "$BUILD_PATCHES" -type f -name '*.patch' -print0 | sort -z | xargs -I % -t -0 -n 1 sh -c "cat '%'  | patch -d './' -p1 --forward --no-backup-if-mismatch"
-        [ -d "$BUILD_DIY" ] && cp -Rf $BUILD_DIY/* $HOME_PATH
-        [ -d "$BUILD_FILES" ] && cp -Rf $BUILD_FILES $HOME_PATH
-        rm -rf $HOME_PATH/files/README
-        mv $CONFIG_FILE $HOME_PATH/.config
+      - name: 部署编译环境
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo bash -c 'bash <(curl -fsSL https://github.com/281677160/common/raw/main/custom/ubuntu.sh)'
+          sudo timedatectl set-timezone "Asia/Shanghai"
+          sudo mkdir -p /workdir
+          sudo chown "$USER:$GROUPS" /workdir
 
-    - name: 安装 feeds
-      run: |
-        cd openwrt
-        ./scripts/feeds install -a > /dev/null 2>&1
-        ./scripts/feeds install -a
+      - name: 拉取源码
+        working-directory: /workdir
+        run: |
+          df -hT "$PWD"
+          git clone -q -b "${REPO_BRANCH}" --single-branch "${REPO_URL}" openwrt
+          ln -sf /workdir/openwrt "$GITHUB_WORKSPACE/openwrt"
+          if [ -f "$FEEDS_CONF" ]; then
+            mv "$FEEDS_CONF" "$GITHUB_WORKSPACE/openwrt/feeds.conf.default"
+          fi
+          echo "HOME_PATH=$GITHUB_WORKSPACE/openwrt" >> "${GITHUB_ENV}"
+          # 只给自定义脚本加执行位，不要 chmod -R 刷全仓库（会把二进制、README 一起改掉）
+          chmod +x "$DIY_P1_SH" "$DIY_P2_SH"
 
-    - name: 读取自定义2文件
-      run: cd openwrt && $DIY_P2_SH
+      - name: 读取自定义1文件
+        run: cd openwrt && "$DIY_P1_SH"
 
-    - name: 读取机型名称
-      run: |
-        cd openwrt
-        make defconfig
-        TARGET_BOARD="$(awk -F '[="]+' '/TARGET_BOARD/{print $2}' .config)"
-        TARGET_SUBTARGET="$(awk -F '[="]+' '/TARGET_SUBTARGET/{print $2}' .config)"
-        TARGET_PROFILE_DG="$(awk -F '[="]+' '/TARGET_PROFILE/{print $2}' .config)"
-        if [[ -n "$(grep -Eo 'CONFIG_TARGET.*x86.*64.*=y' .config)" ]]; then
-          TARGET_PROFILE="x86-64"
-        elif [[ -n "$(grep -Eo 'CONFIG_TARGET.*x86.*=y' .config)" ]]; then
-          TARGET_PROFILE="x86-32"
-        elif [[ -n "$(grep -Eo 'CONFIG_TARGET.*DEVICE.*phicomm.*n1=y' .config)" ]]; then
-          TARGET_PROFILE="phicomm_n1"
-        elif grep -Eq "TARGET_armvirt=y|TARGET_armsr=y" "$HOME_PATH/.config"; then
-          TARGET_PROFILE="armsr_rootfs_tar_gz"
-        elif [[ -n "$(grep -Eo 'CONFIG_TARGET.*DEVICE.*=y' .config)" ]]; then
-          TARGET_PROFILE="$(grep -Eo "CONFIG_TARGET.*DEVICE.*=y" .config | sed -r 's/.*DEVICE_(.*)=y/\1/')"
-        else
-          TARGET_PROFILE="${TARGET_PROFILE_DG}"
-        fi
-        echo "DEVICE_NAME=${TARGET_PROFILE}" >> ${GITHUB_ENV}
-        echo "BIN_TARGETS=${HOME_PATH}/bin_firmware" >> ${GITHUB_ENV}
-        echo "FIRMWARE=${HOME_PATH}/bin/targets/${TARGET_BOARD}/${TARGET_SUBTARGET}" >> ${GITHUB_ENV}
+      - name: 更新 feeds
+        run: |
+          cd openwrt
+          # 兜底去重：同名 src-git/src-link 只保留第一条，避免 feeds 报 duplicate name 后 exit 25
+          awk '
+            /^[[:space:]]*#/ { print; next }
+            /^[[:space:]]*$/ { print; next }
+            $1 ~ /^src-(git|link)$/ {
+              if ($2 in seen) next
+              seen[$2] = 1
+            }
+            { print }
+          ' feeds.conf.default > feeds.conf.default.tmp
+          mv feeds.conf.default.tmp feeds.conf.default
+          cat feeds.conf.default
 
-    - name: 清理所有缓存
-      continue-on-error: true
-      if: env.CACHEWRTBUILD_SWITCH == 'false' && env.REPO_TOKEN
-      run: |
-        cd $GITHUB_WORKSPACE
-        CACHES=$(curl -s -H "Authorization: token $REPO_TOKEN" \
-          "https://api.github.com/repos/$GIT_REPOSITORY/actions/caches?per_page=100" \
-          | jq -r --arg regex ".*-cache-openwr" '.actions_caches[] | select(.key | test($regex)) | "\(.id) \(.key)"')
-        if [ -n "$CACHES" ]; then
-          echo "$CACHES" | while read -r cache_id cache_key; do
-            curl -X DELETE -s -H "Authorization: token $REPO_TOKEN" \
-              "https://api.github.com/repos/$GIT_REPOSITORY/actions/caches/$cache_id"
-            echo -e "\033[32m已清理缓存名称: $cache_key (ID: $cache_id)\033[0m"
+          ok=0
+          for i in 1 2 3; do
+            if ./scripts/feeds update -a; then ok=1; break; fi
+            echo "feeds update 第 ${i} 次失败，清理后重试..."
+            rm -rf feeds/*.tmp
           done
-        else
-          echo -e "\033[36m没有缓存,无需清理\033[0m"
-        fi
-        
-    - name: 缓存加速
-      if: env.CACHEWRTBUILD_SWITCH == 'true'
-      uses: stupidloud/cachewrtbuild@main
-      with:
-        ccache: 'true'
-        mixkey: "${{ env.DEVICE_NAME }}"
-        prefix: ${{ github.workspace }}/openwrt
+          if [ "$ok" != "1" ]; then
+            echo "::error::feeds update 连续 3 次失败，检查网络或 feed 分支"
+            exit 1
+          fi
 
-    - name: 下载软件源
-      run: cd openwrt && make download -j8
-        
-    - name: 开始编译固件
-      id: compile
-      run: |
-        cd openwrt
-        echo -e "$(nproc) thread compile"
-        make -j$(nproc) || make -j1 V=s
-        echo "FILE_DATE=$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
+      - name: 应用配置文件
+        run: |
+          cd openwrt
+          if [ -d "$BUILD_PATCHES" ]; then
+            find "$BUILD_PATCHES" -type f -name '*.patch' -print0 \
+              | sort -z \
+              | xargs -r -I % -t -0 -n 1 sh -c "cat '%' | patch -d './' -p1 --forward --no-backup-if-mismatch"
+          fi
+          if [ -d "$BUILD_DIY" ]; then
+            cp -Rf "$BUILD_DIY"/* "$HOME_PATH"
+          fi
+          if [ -d "$BUILD_FILES" ]; then
+            cp -Rf "$BUILD_FILES" "$HOME_PATH"
+          fi
+          rm -f "$HOME_PATH/files/README"
+          mv "$CONFIG_FILE" "$HOME_PATH/.config"
 
-    - name: 自动打包armsr_rootfs_tar_gz固件
-      if: steps.compile.outcome == 'success' && env.UPDATE_AMLOGIC == 'true' && env.DEVICE_NAME == 'armsr_rootfs_tar_gz'
-      uses: ophub/amlogic-s9xxx-openwrt@main
-      with:
-        openwrt_path: openwrt/bin/targets/*/*/*rootfs.tar.gz
-        openwrt_board: ${{ env.openwrt_board }}
-        openwrt_kernel: ${{ env.openwrt_kernel }}
-        auto_kernel: ${{ env.auto_kernel }}
-        kernel_repo: ${{ env.kernel_repo }}
-        kernel_usage: ${{ env.kernel_usage }}
-        builder_name: ${{ env.builder_name }}
+      - name: 安装 feeds
+        run: |
+          cd openwrt
+          ./scripts/feeds install -a || true
+          ./scripts/feeds install -a
 
-    - name: 整理固件
-      continue-on-error: true
-      if: steps.compile.outcome == 'success'
-      run: |
-        cd openwrt
-        if [[ -d "${PACKAGED_OUTPUTPATH}" ]]; then
-          cp -Rf $PACKAGED_OUTPUTPATH/* $FIRMWARE
-        fi
-        cp -Rf $HOME_PATH/bin $BIN_TARGETS
-        cd $FIRMWARE
-        rm -rf *.buildinfo
-        rm -rf packages profiles.json sha256sums
+      - name: 读取自定义2文件
+        run: cd openwrt && "$DIY_P2_SH"
 
-    - name: 上传整个bin文件夹至Artifacts
-      if: steps.compile.outcome == 'success' && env.FIRMWARE_BIN == 'true'
-      uses: actions/upload-artifact@main
-      with:
-        name: OpenWrt-bin-${{ env.DEVICE_NAME }}-${{ env.FILE_DATE }}
-        path: ${{ env.BIN_TARGETS }}
+      - name: 读取机型名称
+        run: |
+          cd openwrt
+          make defconfig
+          TARGET_BOARD="$(awk -F '[="]+' '/TARGET_BOARD/{print $2}' .config)"
+          TARGET_SUBTARGET="$(awk -F '[="]+' '/TARGET_SUBTARGET/{print $2}' .config)"
+          TARGET_PROFILE_DG="$(awk -F '[="]+' '/TARGET_PROFILE/{print $2}' .config)"
+          if grep -Eq 'CONFIG_TARGET.*x86.*64.*=y' .config; then
+            TARGET_PROFILE="x86-64"
+          elif grep -Eq 'CONFIG_TARGET.*x86.*=y' .config; then
+            TARGET_PROFILE="x86-32"
+          elif grep -Eq 'CONFIG_TARGET.*DEVICE.*phicomm.*n1=y' .config; then
+            TARGET_PROFILE="phicomm_n1"
+          elif grep -Eq 'TARGET_armvirt=y|TARGET_armsr=y' .config; then
+            TARGET_PROFILE="armsr_rootfs_tar_gz"
+          elif grep -Eq 'CONFIG_TARGET.*DEVICE.*=y' .config; then
+            TARGET_PROFILE="$(grep -Eo 'CONFIG_TARGET.*DEVICE.*=y' .config | sed -r 's/.*DEVICE_(.*)=y/\1/')"
+          else
+            TARGET_PROFILE="${TARGET_PROFILE_DG}"
+          fi
+          echo "DEVICE_NAME=${TARGET_PROFILE}" >> "${GITHUB_ENV}"
+          echo "BIN_TARGETS=${HOME_PATH}/bin_firmware" >> "${GITHUB_ENV}"
+          echo "FIRMWARE=${HOME_PATH}/bin/targets/${TARGET_BOARD}/${TARGET_SUBTARGET}" >> "${GITHUB_ENV}"
+          echo "机型: ${TARGET_PROFILE}  产物目录: ${TARGET_BOARD}/${TARGET_SUBTARGET}"
 
-    - name: 上传固件至Artifacts(默认)
-      if: steps.compile.outcome == 'success'
-      uses: actions/upload-artifact@main
-      with:
-        name: OpenWrt-firmware-${{ env.DEVICE_NAME }}-${{ env.FILE_DATE }}
-        path: ${{ env.FIRMWARE }}
+      - name: 清理所有缓存
+        continue-on-error: true
+        if: env.CACHEWRTBUILD_SWITCH == 'false' && env.REPO_TOKEN != ''
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          CACHES="$(curl -s -H "Authorization: token ${REPO_TOKEN}" \
+            "https://api.github.com/repos/${GIT_REPOSITORY}/actions/caches?per_page=100" \
+            | jq -r --arg regex ".*-cache-openwr" '.actions_caches[] | select(.key | test($regex)) | "\(.id) \(.key)"')"
+          if [ -n "$CACHES" ]; then
+            echo "$CACHES" | while read -r cache_id cache_key; do
+              curl -X DELETE -s -H "Authorization: token ${REPO_TOKEN}" \
+                "https://api.github.com/repos/${GIT_REPOSITORY}/actions/caches/${cache_id}"
+              echo -e "\033[32m已清理缓存名称: ${cache_key} (ID: ${cache_id})\033[0m"
+            done
+          else
+            echo -e "\033[36m没有缓存，无需清理\033[0m"
+          fi
 
-    - name: 发布固件
-      if: steps.compile.outcome == 'success' && env.UPLOAD_RELEASE == 'true'
-      uses: ncipollo/release-action@v1
-      with:
-        name: ${{ env.DEVICE_NAME }}-${{ env.FILE_DATE }}
-        tag: ${{ env.FILE_DATE }}
-        token: ${{ secrets.REPO_TOKEN }}
-        allowUpdates: true
-        body: ${{ env.DEVICE_NAME }}固件
-        artifacts: "${{ env.FIRMWARE }}/*"
-    
-    - name: 清理releases和workflows
-      continue-on-error: true
-      uses: danshui-git/delete-releases-workflows@main
-      with:
-        delete_releases: true
-        prerelease_option: all
-        releases_keep_keyword: targz/Update
-        releases_keep_latest: ${{ env.KEEP_RELEASES }}
-        delete_tags: true
-        max_releases_fetch: 300
-        delete_workflows: true
-        workflows_keep_latest: ${{ env.KEEP_WORKFLOWS }}
-        max_workflows_fetch: 300
-        repo: ${{ github.repository }}
-        gh_token: ${{ secrets.REPO_TOKEN }}
+      - name: 缓存加速
+        if: env.CACHEWRTBUILD_SWITCH == 'true'
+        uses: stupidloud/cachewrtbuild@main
+        with:
+          ccache: 'true'
+          mixkey: ${{ env.DEVICE_NAME }}
+          prefix: ${{ github.workspace }}/openwrt
+
+      - name: 下载软件源
+        run: |
+          cd openwrt
+          make download -j8 || make download -j1 V=s
+
+      - name: 开始编译固件
+        id: compile
+        run: |
+          cd openwrt
+          echo -e "$(nproc) thread compile"
+          make -j"$(nproc)" || make -j1 V=s
+          echo "FILE_DATE=$(date +"%Y%m%d%H%M")" >> "$GITHUB_ENV"
+
+      - name: 自动打包 armsr_rootfs_tar_gz 固件
+        if: steps.compile.outcome == 'success' && env.UPDATE_AMLOGIC == 'true' && env.DEVICE_NAME == 'armsr_rootfs_tar_gz'
+        uses: ophub/amlogic-s9xxx-openwrt@main
+        with:
+          openwrt_path: openwrt/bin/targets/*/*/*rootfs.tar.gz
+          openwrt_board: ${{ env.openwrt_board }}
+          openwrt_kernel: ${{ env.openwrt_kernel }}
+          auto_kernel: ${{ env.auto_kernel }}
+          kernel_repo: ${{ env.kernel_repo }}
+          kernel_usage: ${{ env.kernel_usage }}
+          builder_name: ${{ env.builder_name }}
+
+      - name: 整理固件
+        continue-on-error: true
+        if: steps.compile.outcome == 'success'
+        run: |
+          cd openwrt
+          if [ -d "${PACKAGED_OUTPUTPATH:-}" ]; then
+            cp -Rf "$PACKAGED_OUTPUTPATH"/* "$FIRMWARE"
+          fi
+          cp -Rf "$HOME_PATH/bin" "$BIN_TARGETS"
+          cd "$FIRMWARE"
+          rm -rf ./*.buildinfo ./packages ./profiles.json ./sha256sums
+
+      - name: 上传整个 bin 文件夹至 Artifacts
+        if: steps.compile.outcome == 'success' && env.FIRMWARE_BIN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenWrt-bin-${{ env.DEVICE_NAME }}-${{ env.FILE_DATE }}
+          path: ${{ env.BIN_TARGETS }}
+          if-no-files-found: warn
+
+      - name: 上传固件至 Artifacts（默认）
+        if: steps.compile.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenWrt-firmware-${{ env.DEVICE_NAME }}-${{ env.FILE_DATE }}
+          path: ${{ env.FIRMWARE }}
+          if-no-files-found: error
+
+      - name: 发布固件
+        if: steps.compile.outcome == 'success' && env.UPLOAD_RELEASE == 'true'
+        uses: ncipollo/release-action@v1
+        with:
+          name: ${{ env.DEVICE_NAME }}-${{ env.FILE_DATE }}
+          tag: ${{ env.FILE_DATE }}
+          token: ${{ secrets.REPO_TOKEN }}
+          allowUpdates: true
+          body: "${{ env.DEVICE_NAME }} 固件"
+          artifacts: "${{ env.FIRMWARE }}/*"
+
+      - name: 清理 releases 和 workflows
+        continue-on-error: true
+        uses: danshui-git/delete-releases-workflows@main
+        with:
+          delete_releases: true
+          prerelease_option: all
+          releases_keep_keyword: targz/Update
+          releases_keep_latest: ${{ env.KEEP_RELEASES }}
+          delete_tags: true
+          max_releases_fetch: 300
+          delete_workflows: true
+          workflows_keep_latest: ${{ env.KEEP_WORKFLOWS }}
+          max_workflows_fetch: 300
+          repo: ${{ github.repository }}
+          gh_token: ${{ secrets.REPO_TOKEN }}
